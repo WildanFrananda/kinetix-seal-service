@@ -60,4 +60,87 @@ describe("the sponsor monitor", () => {
 
     assert.equal(events.recorded.length, 1)
   })
+
+  it("stays syncing at startup while the wallet has not caught up yet", async () => {
+    const wallet = new FakeSponsorWallet(snapshot({ synced: false, observedAt: new Date("2026-12-21T00:00:00Z") }))
+    const events = new FakeSponsorEventStore()
+    const monitor = monitorWith(wallet, events)
+
+    assert.equal(await monitor.observe(), "syncing")
+
+    wallet.next = snapshot({ synced: false, observedAt: new Date("2026-12-21T00:00:30Z") })
+
+    assert.equal(await monitor.observe(), "syncing")
+    assert.equal(events.recorded.length, 1)
+  })
+
+  it("holds the previous condition across a brief websocket reconnect within the resync grace window", async () => {
+    const wallet = new FakeSponsorWallet(snapshot({ synced: true, observedAt: new Date("2026-12-21T00:00:00Z") }))
+    const events = new FakeSponsorEventStore()
+    const gauges = new RecordingSponsorGauges()
+    const monitor = new SponsorMonitor(wallet, events, gauges, new RecordingLogger(), thresholds, 90_000)
+
+    assert.equal(await monitor.observe(), "healthy")
+
+    wallet.next = snapshot({ synced: false, observedAt: new Date("2026-12-21T00:00:30Z") })
+    assert.equal(await monitor.observe(), "healthy")
+
+    wallet.next = snapshot({ synced: false, observedAt: new Date("2026-12-21T00:01:30Z") })
+    assert.equal(await monitor.observe(), "healthy")
+
+    wallet.next = snapshot({ synced: true, observedAt: new Date("2026-12-21T00:02:00Z") })
+    assert.equal(await monitor.observe(), "healthy")
+    assert.equal(events.recorded.length, 1)
+    assert.deepEqual(gauges.observed, ["healthy", "healthy", "healthy", "healthy"])
+  })
+
+  it("transitions to syncing when the wallet stays unsynced past the resync grace window", async () => {
+    const wallet = new FakeSponsorWallet(snapshot({ synced: true, observedAt: new Date("2026-12-21T00:00:00Z") }))
+    const events = new FakeSponsorEventStore()
+    const monitor = new SponsorMonitor(
+      wallet,
+      events,
+      new RecordingSponsorGauges(),
+      new RecordingLogger(),
+      thresholds,
+      90_000
+    )
+
+    assert.equal(await monitor.observe(), "healthy")
+
+    wallet.next = snapshot({ synced: false, observedAt: new Date("2026-12-21T00:00:30Z") })
+    assert.equal(await monitor.observe(), "healthy")
+
+    wallet.next = snapshot({ synced: false, observedAt: new Date("2026-12-21T00:02:00Z") })
+    assert.equal(await monitor.observe(), "syncing")
+    assert.deepEqual(
+      events.recorded.map((event) => event.condition),
+      ["healthy", "syncing"]
+    )
+  })
+
+  it("resets the resync grace timer after catching back up", async () => {
+    const wallet = new FakeSponsorWallet(snapshot({ synced: true, observedAt: new Date("2026-12-21T00:00:00Z") }))
+    const events = new FakeSponsorEventStore()
+    const monitor = new SponsorMonitor(
+      wallet,
+      events,
+      new RecordingSponsorGauges(),
+      new RecordingLogger(),
+      thresholds,
+      90_000
+    )
+
+    assert.equal(await monitor.observe(), "healthy")
+
+    wallet.next = snapshot({ synced: false, observedAt: new Date("2026-12-21T00:00:30Z") })
+    assert.equal(await monitor.observe(), "healthy")
+
+    wallet.next = snapshot({ synced: true, observedAt: new Date("2026-12-21T00:01:00Z") })
+    assert.equal(await monitor.observe(), "healthy")
+
+    wallet.next = snapshot({ synced: false, observedAt: new Date("2026-12-21T00:05:00Z") })
+    assert.equal(await monitor.observe(), "healthy")
+    assert.equal(events.recorded.length, 1)
+  })
 })
