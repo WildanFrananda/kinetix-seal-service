@@ -7,6 +7,7 @@ import type { CallerPrincipal } from "../types/caller_principal.type.ts"
 import type { CredentialRecord } from "../types/credential_record.type.ts"
 import type { CredentialRequestOutcome } from "../types/credential_request_outcome.type.ts"
 import type { CredentialStatus } from "../types/credential_status.type.ts"
+import type { LatestCredentialOutcome } from "../types/latest_credential_outcome.type.ts"
 import type { CourierFactReaderPort } from "./ports/courier_fact_reader.port.ts"
 import type { CredentialMetricsPort } from "./ports/credential_metrics.port.ts"
 import type { CredentialStorePort } from "./ports/credential_store.port.ts"
@@ -56,6 +57,24 @@ class CourierCredentials {
       return undefined
     }
 
+    return this.standingOf(credential)
+  }
+
+  async latest(caller: CallerPrincipal): Promise<LatestCredentialOutcome> {
+    if (caller.role !== "courier") {
+      return { kind: "not_a_courier" }
+    }
+
+    const credential = await this.store.latestFor(caller.principalId, courierClassId)
+
+    if (credential === undefined) {
+      return { kind: "not_found" }
+    }
+
+    return { kind: "found", status: await this.standingOf(credential) }
+  }
+
+  private async standingOf(credential: CredentialRecord): Promise<CredentialStatus> {
     const active = (await this.generations.unretired()).find((generation) => generation.status === "active")
 
     if (active === undefined) {

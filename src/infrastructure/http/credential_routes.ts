@@ -12,6 +12,7 @@ import { seedRouteMetrics } from "./seed_route_metrics.ts"
 import { singleStringField } from "./single_string_field.ts"
 
 const collectionRoute = "/api/v1/seal/courier-credentials"
+const latestRoute = "/api/v1/seal/courier-credentials/latest"
 const memberRoute = "/api/v1/seal/courier-credentials/:id"
 const requestBodyLimit = 1024
 const factsRetryAfterSeconds = 60
@@ -50,6 +51,7 @@ function holderPublicKeyOf(body: unknown): bigint | undefined {
 function registerCredentialRoutes(server: FastifyInstance, dependencies: CredentialRouteDependencies): void {
   seedRouteMetrics(dependencies.metrics, [
     { method: "POST", route: collectionRoute, status: "202" },
+    { method: "GET", route: latestRoute, status: "200" },
     { method: "GET", route: memberRoute, status: "200" }
   ])
 
@@ -108,6 +110,29 @@ function registerCredentialRoutes(server: FastifyInstance, dependencies: Credent
         return reply
           .code(409)
           .send(problem("ISSUED_TODAY", "a credential was already issued today to another holder key", request.id))
+    }
+  })
+
+  server.get(latestRoute, async (request, reply) => {
+    reply.header("Cache-Control", "no-store")
+
+    const caller = await callerOf(dependencies, request, reply)
+
+    if (caller === undefined) {
+      return reply
+    }
+
+    const outcome = await dependencies.credentials.latest(caller)
+
+    switch (outcome.kind) {
+      case "found":
+        return reply.code(200).send(viewOf(outcome.status))
+      case "not_a_courier":
+        return reply
+          .code(403)
+          .send(problem("COURIER_REQUIRED", "only a courier holds a courier credential", request.id))
+      case "not_found":
+        return reply.code(404).send(problem("NOT_FOUND", "no credential has been issued to this courier", request.id))
     }
   })
 

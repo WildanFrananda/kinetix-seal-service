@@ -51,6 +51,10 @@ class FakeCredentialStore implements CredentialStorePort {
     return this.credentials.find((credential) => credential.id === id)
   }
 
+  async latestFor(principalId: string, classId: Uint8Array): Promise<CredentialRecord | undefined> {
+    return this.currentOf(principalId, classId)
+  }
+
   async isCurrent(credential: CredentialRecord): Promise<boolean> {
     return this.currentOf(credential.principalId, credential.classId)?.id === credential.id
   }
