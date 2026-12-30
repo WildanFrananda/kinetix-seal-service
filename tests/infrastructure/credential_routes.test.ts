@@ -7,6 +7,7 @@ import Readiness from "../../src/application/readiness.service.ts"
 import { registerCredentialRoutes } from "../../src/infrastructure/http/credential_routes.ts"
 import { buildHttpServer } from "../../src/infrastructure/http/http_server.ts"
 import { estateMetrics } from "../../src/infrastructure/observability/estate_metrics.ts"
+import { credentialRecord } from "../fakes/credential_record.ts"
 import FakeCourierFactReader from "../fakes/fake_courier_fact_reader.ts"
 import FakeCredentialStore from "../fakes/fake_credential_store.ts"
 import FakeDatabaseProbe from "../fakes/fake_database_probe.ts"
@@ -211,9 +212,47 @@ describe("the courier credential routes", () => {
     assert.equal(stale.json().error, "FACTS_UNAVAILABLE")
   })
 
-  it("labels both routes by template in the metrics", async () => {
+  it("returns the caller's latest credential with no-store caching and active placement", async () => {
+    const { server, store } = surface()
+    const older = credentialRecord({
+      id: "00000000-0000-4000-8000-000000000001",
+      issueDay: 20_700,
+      requestedAt: new Date("2026-09-03T00:00:00Z")
+    })
+
+    store.credentials.push(older)
+
+    const created = (await requested(server)).json()
+
+    await store.queueCurrent(1)
+    await store.markIssued(created.id, 1, 9n, "00tx9")
+
+    const response = await server.inject({ url: `${route}/latest`, headers: { authorization: courierToken } })
+    const body = response.json()
+
+    assert.equal(response.statusCode, 200)
+    assert.equal(response.headers["cache-control"], "no-store")
+    assert.equal(body.id, created.id)
+    assert.equal(body.status, "issued")
+    assert.deepEqual(body.registry, { generation: 1, contractAddress: "02cc", leafIndex: "9", txId: "00tx9" })
+  })
+
+  it("answers 404 for latest when the courier has no credential and 403 for non-couriers", async () => {
+    const { server } = surface()
+    const missing = await server.inject({ url: `${route}/latest`, headers: { authorization: courierToken } })
+    const forbidden = await server.inject({ url: `${route}/latest`, headers: { authorization: sellerToken } })
+
+    assert.equal(missing.statusCode, 404)
+    assert.equal(missing.headers["cache-control"], "no-store")
+    assert.equal(missing.json().error, "NOT_FOUND")
+    assert.equal(forbidden.statusCode, 403)
+    assert.equal(forbidden.json().error, "COURIER_REQUIRED")
+  })
+
+  it("labels all three routes by template in the metrics", async () => {
     const { server } = surface()
 
+    await server.inject({ url: `${route}/latest`, headers: { authorization: courierToken } })
     await server.inject({
       url: `${route}/00000000-0000-4000-8000-000000000001`,
       headers: { authorization: courierToken }
@@ -222,6 +261,7 @@ describe("the courier credential routes", () => {
     const body = (await server.inject({ url: "/metrics" })).body
 
     assert.ok(body.includes('route="/api/v1/seal/courier-credentials"'))
+    assert.ok(body.includes('route="/api/v1/seal/courier-credentials/latest"'))
     assert.ok(body.includes('route="/api/v1/seal/courier-credentials/{id}"'))
     assert.ok(!body.includes("00000000-0000-4000-8000-000000000001"))
   })

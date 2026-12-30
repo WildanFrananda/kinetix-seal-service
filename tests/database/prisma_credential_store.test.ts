@@ -56,6 +56,8 @@ describe("credentials in Postgres", () => {
 
     assert.equal(await store.isCurrent(today), true)
     assert.equal(await store.isCurrent(lastMonth), false)
+    assert.deepEqual(await store.latestFor("drv_1", today.classId), today)
+    assert.equal(await store.latestFor("drv_none", today.classId), undefined)
   })
 
   it("queues each courier's current credential once per generation", async () => {

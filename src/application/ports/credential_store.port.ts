@@ -6,6 +6,7 @@ interface CredentialStorePort {
   forDay(principalId: string, classId: Uint8Array, issueDay: number): Promise<CredentialRecord | undefined>
   record(credential: CredentialRecord): Promise<"recorded" | "conflict">
   byId(id: string): Promise<CredentialRecord | undefined>
+  latestFor(principalId: string, classId: Uint8Array): Promise<CredentialRecord | undefined>
   isCurrent(credential: CredentialRecord): Promise<boolean>
   issuanceOf(credentialId: string, generation: number): Promise<IssuanceRecord | undefined>
   queueCurrent(generation: number, at: Date): Promise<number>

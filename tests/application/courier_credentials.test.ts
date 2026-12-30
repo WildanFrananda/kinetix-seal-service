@@ -188,3 +188,59 @@ describe("a courier credential's status", () => {
     assert.equal((await credentials.status(courier, outcome.credential.id))?.standing, "pending")
   })
 })
+
+describe("a courier's latest credential", () => {
+  it("returns the newest credential for the caller with its active registry placement", async () => {
+    const { store, credentials } = credentialsWith([registryGeneration({ generation: 4, contractAddress: "02dd" })])
+    const older = credentialRecord({
+      id: "00000000-0000-4000-8000-000000000001",
+      issueDay: 20_700,
+      requestedAt: new Date("2026-09-03T00:00:00Z")
+    })
+
+    const newer = credentialRecord({
+      id: "00000000-0000-4000-8000-000000000002",
+      issueDay: 20_759,
+      requestedAt: at
+    })
+
+    const other = credentialRecord({
+      id: "00000000-0000-4000-8000-000000000003",
+      principalId: "drv_2",
+      issueDay: 20_760,
+      requestedAt: new Date("2026-11-03T00:00:00Z")
+    })
+
+    store.credentials.push(older, newer, other)
+
+    await store.queueCurrent(4)
+    await store.markIssued(newer.id, 4, 19n, "00txlatest")
+
+    const outcome = await credentials.latest(courier)
+
+    assert.equal(outcome.kind, "found")
+
+    if (outcome.kind === "found") {
+      assert.equal(outcome.status.credential.id, newer.id)
+      assert.equal(outcome.status.standing, "issued")
+      assert.deepEqual(outcome.status.placement, {
+        generation: 4,
+        contractAddress: "02dd",
+        leafIndex: 19n,
+        txId: "00txlatest"
+      })
+    }
+  })
+
+  it("answers not_found when the courier has no credentials yet", async () => {
+    const { credentials } = credentialsWith()
+
+    assert.deepEqual(await credentials.latest(courier), { kind: "not_found" })
+  })
+
+  it("refuses callers who are not couriers", async () => {
+    const { credentials } = credentialsWith()
+
+    assert.deepEqual(await credentials.latest({ principalId: "drv_1", role: "seller" }), { kind: "not_a_courier" })
+  })
+})

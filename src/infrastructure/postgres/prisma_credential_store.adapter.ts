@@ -93,6 +93,15 @@ class PrismaCredentialStore implements CredentialStorePort {
     return row === null ? undefined : credentialOf(row)
   }
 
+  async latestFor(principalId: string, classId: Uint8Array): Promise<CredentialRecord | undefined> {
+    const row = await this.prisma.credential.findFirst({
+      where: { principalId, classId: hexOf(classId) },
+      orderBy: [{ requestedAt: "desc" }, { id: "desc" }]
+    })
+
+    return row === null ? undefined : credentialOf(row)
+  }
+
   async isCurrent(credential: CredentialRecord): Promise<boolean> {
     const newer = await this.prisma.credential.findFirst({
       where: {
